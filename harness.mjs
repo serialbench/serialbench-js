@@ -16,7 +16,7 @@ import { parse as Yaml22Parse, stringify as Yaml22Stringify } from "yaml";
 import { parse as SmolTomlParse, stringify as SmolTomlStringify } from "smol-toml";
 
 // Adapter versions, kept in lockstep with package.json dependencies.
-const LEPTRIS_VERSION = "0.1.82";
+const LEPTRIS_VERSION = "0.1.92";
 const TEPTRIS_VERSION = "0.3.41";
 const YEPTRIS_VERSION = "0.6.87";
 const FXP_VERSION = "5.11.2";
@@ -109,6 +109,87 @@ async function jsonPlanFor(data) {
   return (jsonPlans[stem] ??= await yeptris.compilePlan(JSON_PLANS[stem]));
 }
 
+// per-shape XML plan specs — the ruby/py dialect: nested rows recurse
+// via plan, and wrapper elements (records -> record) need their own
+// intermediate plan
+const XML_PLANS = {
+  "config": {
+    name: "config",
+    children: [
+      { name: "database", kind: "nested", plan: {
+        name: "database",
+        children: ["host", "port", "name", "user", "password"].map((f) => ({ name: f, kind: "scalar" })),
+      } },
+      { name: "cache", kind: "nested", plan: {
+        name: "cache",
+        children: [{ name: "enabled", kind: "scalar" }, { name: "ttl", kind: "scalar" }],
+      } },
+    ],
+  },
+  "users": {
+    name: "users",
+    children: [
+      { name: "user", kind: "nested", plan: {
+        name: "user",
+        attributes: [{ name: "id", kind: "scalar" }],
+        children: [
+          { name: "name", kind: "scalar" },
+          { name: "email", kind: "scalar" },
+          { name: "created_at", kind: "scalar" },
+          { name: "profile", kind: "nested", plan: {
+            name: "profile",
+            children: [
+              { name: "age", kind: "scalar" },
+              { name: "city", kind: "scalar" },
+              { name: "preferences", kind: "nested", plan: {
+                name: "preferences",
+                children: [
+                  { name: "theme", kind: "scalar" },
+                  { name: "notifications", kind: "scalar" },
+                ],
+              } },
+            ],
+          } },
+        ],
+      } },
+    ],
+  },
+  "dataset": {
+    name: "dataset",
+    children: [
+      { name: "header", kind: "nested", plan: {
+        name: "header",
+        children: ["created", "count", "format"].map((f) => ({ name: f, kind: "scalar" })),
+      } },
+      { name: "records", kind: "nested", plan: {
+        name: "records",
+        children: [
+          { name: "record", kind: "nested", plan: {
+            name: "record",
+            attributes: [{ name: "id", kind: "scalar" }],
+            children: [
+              { name: "timestamp", kind: "scalar" },
+              { name: "data", kind: "nested", plan: {
+                name: "data",
+                children: ["field1", "field2", "field3"].map((f) => ({ name: f, kind: "scalar" })),
+              } },
+              { name: "metadata", kind: "nested", plan: {
+                name: "metadata",
+                children: ["source", "version", "checksum"].map((f) => ({ name: f, kind: "scalar" })),
+              } },
+            ],
+          } },
+        ],
+      } },
+    ],
+  },
+};
+
+const xmlPlans = {};
+async function leptrisPlanFor(stem) {
+  return (xmlPlans[stem] ??= await leptris.planBuild(XML_PLANS[stem]));
+}
+
 async function benchXml(ctx, size) {
   const data = readFixture(ctx.dir, size, "xml");
   if (data == null) return;
@@ -137,6 +218,43 @@ async function benchXml(ctx, size) {
     const id = await leptris.load(data);
     try {
       await leptris.xml(id);
+    } finally {
+      await leptris.close(id);
+    }
+  });
+  // c14n (leptris-wasm 0.1.92 — leptris-ts#105): canonical form per
+  // iteration, doc load inside like the validation faces
+  await ctx.bench("leptris-c14n", "xml", "c14n", size, async () => {
+    const id = await leptris.load(data);
+    try {
+      await leptris.canonicalize(id);
+    } finally {
+      await leptris.close(id);
+    }
+  });
+  // tree diff: both sides parse inside the face, mirroring C/ruby/py
+  await ctx.bench("leptris-diff", "xml", "diff", size, async () => {
+    const a = await leptris.load(data);
+    const b = await leptris.load(data);
+    try {
+      const diff = await leptris.diffOpen(a, b, { ignoreWs: true });
+      try {
+        await leptris.diffOps(diff);
+      } finally {
+        await leptris.diffClose(diff);
+      }
+    } finally {
+      await leptris.close(a);
+      await leptris.close(b);
+    }
+  });
+  // descriptor plan walk (0.1.92): compile once per stem, parse+walk
+  // per iteration — the ruby/py dialect (nested rows recurse via plan)
+  const planId = await leptrisPlanFor(stem);
+  await ctx.bench("leptris-plan", "xml", "plan", size, async () => {
+    const id = await leptris.load(data);
+    try {
+      await leptris.planWalk(planId, id);
     } finally {
       await leptris.close(id);
     }
@@ -320,7 +438,7 @@ async function main() {
   out += "benchmark_config:\n";
   out += "  name: js-full\n";
   out += "  formats: [json, xml, html, yaml, toml]\n";
-  out += "  operations: [parsing, generation, xpath, validation, plan]\n";
+  out += "  operations: [parsing, generation, xpath, validation, c14n, diff, plan]\n";
   out += "benchmark_result:\n";
   out += "  serializers:\n";
   out += `    - {name: leptris, format: xml, version: '${LEPTRIS_VERSION}', features: {xpath: true, wasm: true}}\n`;
@@ -328,6 +446,9 @@ async function main() {
   out += `    - {name: yeptris, format: yaml, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: leptris-xsd, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: leptris-schematron, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: leptris-c14n, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: leptris-diff, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: leptris-plan, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-plan, format: yaml, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-tape, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-json-plan, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
@@ -337,7 +458,7 @@ async function main() {
   out += `    - {name: htmlparser2, format: html, version: '${HP2_VERSION}', features: {}}\n`;
   out += `    - {name: yaml22, format: yaml, version: '${YAML22_VERSION}', features: {}}\n`;
   out += `    - {name: smol-toml, format: toml, version: '${SMOL_TOML_VERSION}', features: {}}\n`;
-  for (const op of ["parsing", "generation", "xpath", "validation", "plan"]) {
+  for (const op of ["parsing", "generation", "xpath", "validation", "c14n", "diff", "plan"]) {
     out += `  ${op}:\n`;
     for (const row of rows) {
       if (row.op === op) {
