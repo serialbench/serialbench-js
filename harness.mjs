@@ -14,6 +14,8 @@ import { XMLParser as FxpParser } from "fast-xml-parser";
 import { parseDocument as Hp2ParseDocument } from "htmlparser2";
 import { parse as Yaml22Parse, stringify as Yaml22Stringify } from "yaml";
 import { parse as SmolTomlParse, stringify as SmolTomlStringify } from "smol-toml";
+import cborPkg from "cbor";
+const cbor = cborPkg.default ?? cborPkg;
 
 // Adapter versions, kept in lockstep with package.json dependencies.
 const LEPTRIS_VERSION = "0.1.92";
@@ -23,6 +25,7 @@ const FXP_VERSION = "5.11.2";
 const HP2_VERSION = "12.0.0";
 const YAML22_VERSION = "2.9.1";
 const SMOL_TOML_VERSION = "1.9.1";
+const CBOR_VERSION = "10.0.12";
 
 const WARMUP = 3;
 const ITERS = { small: 10, medium: 3, large: 1 };
@@ -339,6 +342,24 @@ async function yeptrisPlanFor(data) {
   return (yamlPlans[stem] ??= await yeptris.compilePlan(YAML_PLANS[stem]));
 }
 
+// cbor leg: the platform codec — yeptris-wasm ships no cbor face yet
+// (asked upstream); the canonical fixtures decode byte-identically
+async function benchCbor(ctx, size) {
+  const p = `${ctx.dir}/${size}.cbor`;
+  if (!existsSync(p)) {
+    console.error(`missing ${p}`);
+    return;
+  }
+  // binary fixture: read bytes, not text
+  const data = readFileSync(p);
+  await ctx.bench("cbor", "cbor", "parsing", size, async () => {
+    cbor.decode(data);
+  });
+  await ctx.bench("cbor", "cbor", "generation", size, async () => {
+    cbor.encodeCanonical(cbor.decode(data));
+  });
+}
+
 async function benchToml(ctx, size) {
   const data = readFixture(ctx.dir, size, "toml");
   if (data == null) return;
@@ -410,7 +431,7 @@ async function main() {
     console.error("usage: node harness.mjs <fixtures-dir> <out-yaml> [format]");
     process.exit(2);
   }
-  const formats = want ? [want] : ["json", "xml", "html", "yaml", "toml"];
+  const formats = want ? [want] : ["json", "xml", "html", "yaml", "toml", "cbor"];
 
   // leptris exposes init(); yeptris initializes lazily inside load/dump.
   if (typeof leptris.init === "function") await leptris.init();
@@ -425,6 +446,7 @@ async function main() {
     if (formats.includes("html")) await benchHtml(ctx, size);
     if (formats.includes("yaml")) await benchYaml(ctx, size);
     if (formats.includes("toml")) await benchToml(ctx, size);
+    if (formats.includes("cbor")) await benchCbor(ctx, size);
   }
 
   let out = "";
@@ -437,7 +459,7 @@ async function main() {
   out += `  runtime_version: ${runtimeVersion}\n`;
   out += "benchmark_config:\n";
   out += "  name: js-full\n";
-  out += "  formats: [json, xml, html, yaml, toml]\n";
+  out += "  formats: [json, xml, html, yaml, toml, cbor]\n";
   out += "  operations: [parsing, generation, xpath, validation, c14n, diff, plan]\n";
   out += "benchmark_result:\n";
   out += "  serializers:\n";
@@ -458,7 +480,9 @@ async function main() {
   out += `    - {name: htmlparser2, format: html, version: '${HP2_VERSION}', features: {}}\n`;
   out += `    - {name: yaml22, format: yaml, version: '${YAML22_VERSION}', features: {}}\n`;
   out += `    - {name: smol-toml, format: toml, version: '${SMOL_TOML_VERSION}', features: {}}\n`;
+  out += `    - {name: cbor, format: cbor, version: '${CBOR_VERSION}', features: {}}\n`;
   for (const op of ["parsing", "generation", "xpath", "validation", "c14n", "diff", "plan"]) {
+    // cbor rows ride the same parsing/generation keys
     out += `  ${op}:\n`;
     for (const row of rows) {
       if (row.op === op) {

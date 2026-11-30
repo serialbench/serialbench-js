@@ -3,9 +3,10 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "JavaScript (wasm) harness of the cross-language serialbench family \u2014 canonical fixtures, shared data schema",
+  "description": "JavaScript (wasm) harness of the cross-language serialbench family — canonical fixtures, shared data schema",
   "license": "BSD-2-Clause",
   "dependencies": {
+    "cbor": "^10.0.12",
     "fast-xml-parser": "^5.11.2",
     "htmlparser2": "^12.0.0",
     "leptris": "^0.1.92",
