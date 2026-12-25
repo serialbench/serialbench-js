@@ -18,14 +18,14 @@ import cborPkg from "cbor";
 const cbor = cborPkg.default ?? cborPkg;
 
 // Adapter versions, kept in lockstep with package.json dependencies.
-const LEPTRIS_VERSION = "0.1.94";
-const TEPTRIS_VERSION = "0.3.41";
-const YEPTRIS_VERSION = "0.6.104";
+const LEPTRIS_VERSION = "0.1.123";
+const TEPTRIS_VERSION = "0.3.47";
+const YEPTRIS_VERSION = "0.6.119";
 const FXP_VERSION = "5.11.2";
 const HP2_VERSION = "12.0.0";
 const YAML22_VERSION = "2.9.1";
 const SMOL_TOML_VERSION = "1.9.1";
-const CBOR_VERSION = "10.0.12";
+const CBOR_VERSION = "11.0.1";
 
 const WARMUP = 3;
 const ITERS = { small: 10, medium: 3, large: 1 };
