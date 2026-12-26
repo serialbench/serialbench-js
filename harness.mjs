@@ -281,6 +281,25 @@ async function benchXml(ctx, size) {
 async function benchHtml(ctx, size) {
   const data = readFixture(ctx.dir, size, "html");
   if (data == null) return;
+  // leptris-wasm HTML faces (leptris-ts#135): `leptris` = the html4
+  // (libxml2/Nokogiri-parity) lane, the same face ruby/py/rust price;
+  // the WHATWG engine is priced separately as `leptris-whatwg`
+  await ctx.bench("leptris", "html", "parsing", size, async () => {
+    const id = await leptris.parseHtml(data, { mode: "html4" });
+    await leptris.close(id);
+  });
+  await ctx.bench("leptris-whatwg", "html", "parsing", size, async () => {
+    const id = await leptris.parseHtml(data);
+    await leptris.close(id);
+  });
+  await ctx.bench("leptris", "html", "generation", size, async () => {
+    const id = await leptris.parseHtml(data, { mode: "html4" });
+    try {
+      await leptris.xml(id);
+    } finally {
+      await leptris.close(id);
+    }
+  });
   await ctx.bench("htmlparser2", "html", "parsing", size, async () => {
     Hp2ParseDocument(data);
   });
@@ -477,6 +496,8 @@ async function main() {
   out += `    - {name: teptris-plan, format: toml, version: '${TEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: native-json, format: json, version: '${runtimeVersion}', features: {native: true}}\n`;
   out += `    - {name: fast-xml-parser, format: xml, version: '${FXP_VERSION}', features: {}}\n`;
+  out += `    - {name: leptris, format: html, version: '${LEPTRIS_VERSION}', features: {html4: true, wasm: true}}\n`;
+  out += `    - {name: leptris-whatwg, format: html, version: '${LEPTRIS_VERSION}', features: {whatwg: true, wasm: true}}\n`;
   out += `    - {name: htmlparser2, format: html, version: '${HP2_VERSION}', features: {}}\n`;
   out += `    - {name: yaml22, format: yaml, version: '${YAML22_VERSION}', features: {}}\n`;
   out += `    - {name: smol-toml, format: toml, version: '${SMOL_TOML_VERSION}', features: {}}\n`;
