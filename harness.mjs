@@ -69,6 +69,21 @@ async function benchJson(ctx, size) {
     const tape = await yeptris.parseJsonTape(data);
     await tape.columns();
   });
+  // the engine's JSON DOM faces: the wasm module parses JSON through
+  // the YAML door (JSON is a YAML subset) and emits its canonical JSON
+  // from loadJSON — the ruby/py/C yeptris-json parse/generation pair
+  await ctx.bench("yeptris-json", "json", "parsing", size, async () => {
+    await yeptris.load(data);
+  });
+  await ctx.bench("yeptris-json", "json", "generation", size, async () => {
+    await yeptris.loadJSON(data);
+  });
+  // JSON Schema validation (compileSchema, wasm 0.6.119): one compiled
+  // schema per canonical shape, raw bytes validated per iteration
+  const jschema = await jsonSchemaFor(ctx, data);
+  await ctx.bench("yeptris-schema", "json", "validation", size, async () => {
+    jschema.isValid(data);
+  });
   // compiled plan face (json grammar; same core the yaml face walks) —
   // parse+walk per iteration, mirroring the ruby/py/C faces
   await ctx.bench("yeptris-json-plan", "json", "plan", size, async () => {
@@ -110,6 +125,12 @@ const jsonPlans = {};
 async function jsonPlanFor(data) {
   const stem = data.includes('"users"') ? "medium" : data.includes('"dataset"') ? "large" : "small";
   return (jsonPlans[stem] ??= await yeptris.compilePlan(JSON_PLANS[stem]));
+}
+
+const jsonSchemas = {};
+async function jsonSchemaFor(ctx, data) {
+  const stem = data.includes('"users"') ? "users" : data.includes('"dataset"') ? "dataset" : "config";
+  return (jsonSchemas[stem] ??= await yeptris.compileSchema(readFixture(ctx.dir, stem, "schema.json")));
 }
 
 // per-shape XML plan specs — the ruby/py dialect: nested rows recurse
@@ -303,6 +324,17 @@ async function benchHtml(ctx, size) {
   await ctx.bench("htmlparser2", "html", "parsing", size, async () => {
     Hp2ParseDocument(data);
   });
+  // html xpath over the html4 document — the ruby/py query set
+  await ctx.bench("leptris", "html", "xpath", size, async () => {
+    const id = await leptris.parseHtml(data, { mode: "html4" });
+    try {
+      for (const q of ["//user | //record", "//user[@id='101']", "//preferences/theme"]) {
+        await leptris.xpath(id, q);
+      }
+    } finally {
+      await leptris.close(id);
+    }
+  });
 }
 
 async function benchYaml(ctx, size) {
@@ -316,6 +348,11 @@ async function benchYaml(ctx, size) {
   await ctx.bench("yeptris", "yaml", "generation", size, async () => {
     const doc = await yeptris.load(data);
     await yeptris.dump(doc);
+  });
+  // pull-event stream (the recorder's bulk drain): every event of the
+  // stream in one wasm crossing — the ruby/py streaming face
+  await ctx.bench("yeptris", "yaml", "streaming", size, async () => {
+    await yeptris.events(data);
   });
   await ctx.bench("yeptris-plan", "yaml", "plan", size, async () => {
     const plan = await yeptrisPlanFor(data);
@@ -361,8 +398,8 @@ async function yeptrisPlanFor(data) {
   return (yamlPlans[stem] ??= await yeptris.compilePlan(YAML_PLANS[stem]));
 }
 
-// cbor leg: the platform codec — yeptris-wasm ships no cbor face yet
-// (asked upstream); the canonical fixtures decode byte-identically
+// cbor leg: the platform codec + the yeptris-wasm binary faces
+// (loadCbor/dumpCbor, wasm 0.6.119)
 async function benchCbor(ctx, size) {
   const p = `${ctx.dir}/${size}.cbor`;
   if (!existsSync(p)) {
@@ -377,6 +414,13 @@ async function benchCbor(ctx, size) {
   await ctx.bench("cbor", "cbor", "generation", size, async () => {
     cbor.encodeCanonical(cbor.decode(data));
   });
+  await ctx.bench("yeptris-cbor", "cbor", "parsing", size, async () => {
+    await yeptris.loadCbor(data);
+  });
+  await ctx.bench("yeptris-cbor", "cbor", "generation", size, async () => {
+    const value = await yeptris.loadCbor(data);
+    await yeptris.dumpCbor(value);
+  });
 }
 
 async function benchToml(ctx, size) {
@@ -387,6 +431,12 @@ async function benchToml(ctx, size) {
   });
   await ctx.bench("teptris", "toml", "generation", size, async () => {
     ctx.teptris.dump(ctx.teptris.loads(data));
+  });
+  // TOML schema validation (teptris compileSchema, 0.3.47): one
+  // compiled schema per canonical shape, raw bytes validated per iteration
+  const tschema = tomlSchemaFor(ctx, data);
+  await ctx.bench("teptris-schema", "toml", "validation", size, async () => {
+    tschema.isValid(data);
   });
   // compiled plan face (descriptor materialization — planBuild takes a
   // rows array, strings are scalars, { name, rows } recurses),
@@ -426,6 +476,12 @@ const tomlPlans = {};
 function teptrisPlanFor(ctx, data) {
   const stem = /\[\[users\]\]/.test(data) ? "medium" : /\[dataset\]|\[\[.*records\]\]/.test(data) ? "large" : "small";
   return (tomlPlans[stem] ??= ctx.teptris.planBuild(TOML_PLANS[stem]));
+}
+
+const tomlSchemas = {};
+function tomlSchemaFor(ctx, data) {
+  const stem = /\[\[users\]\]/.test(data) ? "users" : /\[dataset\]|\[\[.*records\]\]/.test(data) ? "dataset" : "config";
+  return (tomlSchemas[stem] ??= ctx.teptris.compileSchema(readFixture(ctx.dir, stem, "schema.json")));
 }
 
 function osFamily() {
@@ -479,7 +535,7 @@ async function main() {
   out += "benchmark_config:\n";
   out += "  name: js-full\n";
   out += "  formats: [json, xml, html, yaml, toml, cbor]\n";
-  out += "  operations: [parsing, generation, xpath, validation, c14n, diff, plan]\n";
+  out += "  operations: [parsing, generation, xpath, validation, streaming, c14n, diff, plan]\n";
   out += "benchmark_result:\n";
   out += "  serializers:\n";
   out += `    - {name: leptris, format: xml, version: '${LEPTRIS_VERSION}', features: {xpath: true, wasm: true}}\n`;
@@ -491,9 +547,13 @@ async function main() {
   out += `    - {name: leptris-diff, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: leptris-plan, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-plan, format: yaml, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: yeptris-json, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: yeptris-schema, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-tape, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris-json-plan, format: json, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: yeptris-cbor, format: cbor, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: teptris-plan, format: toml, version: '${TEPTRIS_VERSION}', features: {wasm: true}}\n`;
+  out += `    - {name: teptris-schema, format: toml, version: '${TEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: native-json, format: json, version: '${runtimeVersion}', features: {native: true}}\n`;
   out += `    - {name: fast-xml-parser, format: xml, version: '${FXP_VERSION}', features: {}}\n`;
   out += `    - {name: leptris, format: html, version: '${LEPTRIS_VERSION}', features: {html4: true, wasm: true}}\n`;
@@ -502,7 +562,7 @@ async function main() {
   out += `    - {name: yaml22, format: yaml, version: '${YAML22_VERSION}', features: {}}\n`;
   out += `    - {name: smol-toml, format: toml, version: '${SMOL_TOML_VERSION}', features: {}}\n`;
   out += `    - {name: cbor, format: cbor, version: '${CBOR_VERSION}', features: {}}\n`;
-  for (const op of ["parsing", "generation", "xpath", "validation", "c14n", "diff", "plan"]) {
+  for (const op of ["parsing", "generation", "xpath", "validation", "streaming", "c14n", "diff", "plan"]) {
     // cbor rows ride the same parsing/generation keys
     out += `  ${op}:\n`;
     for (const row of rows) {
