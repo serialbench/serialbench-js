@@ -18,7 +18,7 @@ import cborPkg from "cbor";
 const cbor = cborPkg.default ?? cborPkg;
 
 // Adapter versions, kept in lockstep with package.json dependencies.
-const LEPTRIS_VERSION = "0.1.127";
+const LEPTRIS_VERSION = "0.1.128";
 const TEPTRIS_VERSION = "0.3.48";
 const YEPTRIS_VERSION = "0.6.120";
 const FXP_VERSION = "5.11.2";
@@ -297,6 +297,44 @@ async function benchXml(ctx, size) {
       await leptris.close(id);
     }
   });
+  // XSLT 1.0 / 3.0 (leptris-wasm 0.1.128 — leptris-ts#148): parse +
+  // compile + apply per iteration, the ruby/C/py contract; @version on
+  // the stylesheet selects the 1.0 or 3.0 lane
+  const xsl10 = readFileSync(`${ctx.dir}/transform.xsl`, "utf8");
+  const xsl30 = readFileSync(`${ctx.dir}/transform30.xsl`, "utf8");
+  for (const [op, styleSrc] of [["xslt", xsl10], ["xslt30", xsl30]]) {
+    await ctx.bench("leptris", "xml", op, size, async () => {
+      const id = await leptris.load(data);
+      try {
+        const style = await leptris.xsltCompile(styleSrc);
+        try {
+          await leptris.xsltApply(style, id);
+        } finally {
+          await leptris.xsltClose(style);
+        }
+      } finally {
+        await leptris.close(id);
+      }
+    });
+  }
+  // XQuery (leptris-wasm 0.1.128): parse once, the canonical two
+  // expressions (C/py parity); fused compile+eval+free per call
+  await ctx.bench("leptris", "xml", "xquery", size, async () => {
+    const id = await leptris.load(data);
+    try {
+      for (const q of ["count(//user | //record)", "//record[@id='101']/data/field1"]) {
+        await leptris.xquery(id, q);
+      }
+    } finally {
+      await leptris.close(id);
+    }
+  });
+  // pull-streaming (leptris-wasm 0.1.128): every event of the document
+  // in one call (open + drain + close), the streaming counterpart of
+  // tree()
+  await ctx.bench("leptris", "xml", "streaming", size, async () => {
+    await leptris.streamEvents(data);
+  });
 }
 
 async function benchHtml(ctx, size) {
@@ -535,10 +573,10 @@ async function main() {
   out += "benchmark_config:\n";
   out += "  name: js-full\n";
   out += "  formats: [json, xml, html, yaml, toml, cbor]\n";
-  out += "  operations: [parsing, generation, xpath, validation, streaming, c14n, diff, plan]\n";
+  out += "  operations: [parsing, generation, xpath, xquery, xslt, xslt30, validation, streaming, c14n, diff, plan]\n";
   out += "benchmark_result:\n";
   out += "  serializers:\n";
-  out += `    - {name: leptris, format: xml, version: '${LEPTRIS_VERSION}', features: {xpath: true, wasm: true}}\n`;
+  out += `    - {name: leptris, format: xml, version: '${LEPTRIS_VERSION}', features: {xpath: true, xquery: true, xslt: true, xslt30: true, streaming: true, wasm: true}}\n`;
   out += `    - {name: teptris, format: toml, version: '${TEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: yeptris, format: yaml, version: '${YEPTRIS_VERSION}', features: {wasm: true}}\n`;
   out += `    - {name: leptris-xsd, format: xml, version: '${LEPTRIS_VERSION}', features: {wasm: true}}\n`;
@@ -562,7 +600,7 @@ async function main() {
   out += `    - {name: yaml22, format: yaml, version: '${YAML22_VERSION}', features: {}}\n`;
   out += `    - {name: smol-toml, format: toml, version: '${SMOL_TOML_VERSION}', features: {}}\n`;
   out += `    - {name: cbor, format: cbor, version: '${CBOR_VERSION}', features: {}}\n`;
-  for (const op of ["parsing", "generation", "xpath", "validation", "streaming", "c14n", "diff", "plan"]) {
+  for (const op of ["parsing", "generation", "xpath", "xquery", "xslt", "xslt30", "validation", "streaming", "c14n", "diff", "plan"]) {
     // cbor rows ride the same parsing/generation keys
     out += `  ${op}:\n`;
     for (const row of rows) {
