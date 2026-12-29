@@ -20,7 +20,7 @@ const cbor = cborPkg.default ?? cborPkg;
 // Adapter versions, kept in lockstep with package.json dependencies.
 const LEPTRIS_VERSION = "0.1.131";
 const TEPTRIS_VERSION = "0.3.48";
-const YEPTRIS_VERSION = "0.6.120";
+const YEPTRIS_VERSION = "0.6.121";
 const FXP_VERSION = "5.11.2";
 const HP2_VERSION = "12.0.0";
 const YAML22_VERSION = "2.9.1";
@@ -69,14 +69,15 @@ async function benchJson(ctx, size) {
     const tape = await yeptris.parseJsonTape(data);
     await tape.columns();
   });
-  // the engine's JSON DOM faces: the wasm module parses JSON through
-  // the YAML door (JSON is a YAML subset) and emits its canonical JSON
-  // from loadJSON — the ruby/py/C yeptris-json parse/generation pair
+  // the strict-JSON DOM door (yeptris-ts#103, wasm 0.6.121): parseJson /
+  // serializeJson — the ruby/py/C yeptris-json parse/generation pair
+  // (Yeptris::JSON.load/dump, yeptris.json.loads/dumps, yeptris_parse_json)
   await ctx.bench("yeptris-json", "json", "parsing", size, async () => {
-    await yeptris.load(data);
+    await yeptris.parseJson(data);
   });
   await ctx.bench("yeptris-json", "json", "generation", size, async () => {
-    await yeptris.loadJSON(data);
+    const value = await yeptris.parseJson(data);
+    await yeptris.serializeJson(value);
   });
   // JSON Schema validation (compileSchema, wasm 0.6.119): one compiled
   // schema per canonical shape, raw bytes validated per iteration
