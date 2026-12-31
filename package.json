@@ -9,10 +9,10 @@
     "cbor": "^11.0.1",
     "fast-xml-parser": "^5.11.2",
     "htmlparser2": "^12.0.0",
-    "leptris": "^0.1.138",
+    "leptris": "^0.1.139",
     "smol-toml": "^1.9.1",
     "teptris": "^0.3.51",
     "yaml": "^2.9.1",
-    "yeptris": "^0.6.124"
+    "yeptris": "^0.6.127"
   }
 }
