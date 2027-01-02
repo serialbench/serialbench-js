@@ -18,7 +18,7 @@ import cborPkg from "cbor";
 const cbor = cborPkg.default ?? cborPkg;
 
 // Adapter versions, kept in lockstep with package.json dependencies.
-const LEPTRIS_VERSION = "0.1.148";
+const LEPTRIS_VERSION = "0.1.149";
 const TEPTRIS_VERSION = "0.3.54";
 const YEPTRIS_VERSION = "0.6.129";
 const FXP_VERSION = "5.11.2";
